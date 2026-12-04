@@ -4,11 +4,9 @@ import os
 import sys
 
 import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 pytest.importorskip("langchain_core")
-from outils_cooperatifs import coeur, shapley_vote, valeur_shapley
-
+from src.outils_cooperatifs import coeur, shapley_vote, valeur_shapley
 COURS = {"1,2": 60, "1,3": 60, "2,3": 0, "1,2,3": 90}
 
 
