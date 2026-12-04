@@ -1,118 +1,129 @@
 
 import json
-import os
-import sys
 
-import numpy as np
 from langchain_core.tools import tool
+from .jeux import shapley_exact, shapley_mc, coeur_lp, shapley_shubik
 
-# Accès au dossier src
-SRC = os.path.dirname(os.path.abspath(__file__))
-if SRC not in sys.path:
-    sys.path.insert(0, SRC)
-
-from jeux import coeur_lp, shapley_exact, shapley_mc, shapley_shubik
 
 N_MAX_EXACT = 20
 N_MAX_COEUR = 15
 
 
-def _json(x):
-    """Convertit les types NumPy en types Python, puis en JSON."""
-    def conv(o):
-        if isinstance(o, (np.floating, np.integer)):
-            return o.item()
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        raise TypeError(type(o))
-
-    return json.dumps(x, default=conv, ensure_ascii=False)
+def _json(data):
+    """Convertit les résultats en JSON."""
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _construire_v(joueurs, v):
-    """Transforme les coalitions en fonction caractéristique v(mask)."""
-    noms = [str(j) for j in joueurs]
-    table = {}
+    """Convertit les coalitions en masques binaires."""
+    if not isinstance(joueurs, list) or not joueurs:
+        raise ValueError("La liste des joueurs doit être non vide.")
 
-    for cle, valeur in v.items():
-        membres = frozenset(
-            t.strip() for t in str(cle).split(",") if t.strip()
-        )
-        inconnus = membres - set(noms)
+    noms = [str(joueur) for joueur in joueurs]
 
-        if inconnus:
-            raise ValueError(
-                f"Joueur inconnu dans la coalition {cle} : {sorted(inconnus)}"
-            )
+    if len(set(noms)) != len(noms):
+        raise ValueError("La liste contient des joueurs en double.")
 
-        table[membres] = float(valeur)
+    index = {nom: i for i, nom in enumerate(noms)}
 
-    def fv(mask):
-        coalition = frozenset(
-            noms[i]
-            for i in range(len(noms))
-            if (mask >> i) & 1
-        )
-        return table.get(coalition, 0.0)
+    if not isinstance(v, dict):
+        raise ValueError("La fonction caractéristique doit être un dictionnaire.")
 
-    return noms, fv
+    valeurs = {0: 0.0}
+
+    for coalition, valeur in v.items():
+        if coalition == "" or coalition is None:
+            masque = 0
+        else:
+            membres = [x.strip() for x in str(coalition).split(",")]
+
+            if len(set(membres)) != len(membres):
+                raise ValueError(f"Joueur répété dans la coalition : {coalition}")
+
+            inconnus = [x for x in membres if x not in index]
+
+            if inconnus:
+                raise ValueError(
+                    f"Joueur(s) inconnu(s) dans {coalition} : {inconnus}"
+                )
+
+            masque = 0
+            for nom in membres:
+                masque |= 1 << index[nom]
+
+        valeurs[masque] = float(valeur)
+
+    # IMPORTANT : les fonctions de jeux.py attendent une fonction v(m),
+    # et non un dictionnaire.
+    def fonction_caracteristique(masque):
+        return valeurs.get(masque, 0.0)
+
+    return noms, fonction_caracteristique
 
 
 @tool
 def coeur(joueurs: list[str], v: dict[str, float]) -> str:
-    """Cherche les bornes des allocations du cœur d'un jeu coopératif."""
-    n = len(joueurs)
+    """Vérifie si le cœur du jeu est non vide et retourne une allocation."""
+    try:
+        n = len(joueurs)
 
-    if n > N_MAX_COEUR:
+        if n == 0:
+            return _json({"erreur": "Il faut au moins un joueur."})
+
+        if n > N_MAX_COEUR:
+            return _json({
+                "erreur": f"n = {n} dépasse le plafond du cœur ({N_MAX_COEUR})."
+            })
+
+        noms, fonction_v = _construire_v(joueurs, v)
+
+        allocation = coeur_lp(n, fonction_v)
+
+        if allocation is None:
+            return _json({
+                "coeur_vide": True,
+                "allocation": None
+            })
+
         return _json({
-            "erreur": f"n = {n} dépasse le plafond {N_MAX_COEUR}"
+            "coeur_vide": False,
+            "allocation": {
+                noms[i]: round(float(allocation[i]), 6)
+                for i in range(n)
+            }
         })
 
-    noms, fv = _construire_v(joueurs, v)
-
-    # Signature attendue : coeur_lp(v, n)
-    resultats = coeur_lp(fv, n)
-
-    if resultats is None:
-        return _json({"coeur_vide": True, "bornes": None})
-
-    bornes = {
-        noms[i]: {
-            "minimum": round(float(resultats[i][0]), 6),
-            "maximum": round(float(resultats[i][1]), 6)
-        }
-        for i in range(n)
-    }
-
-    return _json({"coeur_vide": False, "bornes": bornes})
+    except (ValueError, TypeError, KeyError) as e:
+        return _json({"erreur": str(e)})
 
 
 @tool
 def shapley_vote(quota: float, poids: list[float]) -> str:
     """Calcule les indices de pouvoir de Shapley-Shubik."""
-    n = len(poids)
+    try:
+        if not poids:
+            return _json({"erreur": "La liste des poids est vide."})
 
-    if n > N_MAX_EXACT:
-        return _json({"erreur": f"n = {n} dépasse le plafond {N_MAX_EXACT}"})
+        quota = float(quota)
+        poids = [float(p) for p in poids]
 
-    if n == 0 or quota <= 0 or any(p < 0 for p in poids):
-        return _json({"erreur": "Quota ou poids invalides"})
+        if quota <= 0:
+            return _json({"erreur": "Le quota doit être positif."})
 
-    def v_vote(mask):
-        total = sum(
-            poids[i]
-            for i in range(n)
-            if (mask >> i) & 1
-        )
-        return 1.0 if total >= quota else 0.0
+        if any(p < 0 for p in poids):
+            return _json({"erreur": "Les poids doivent être positifs ou nuls."})
 
-    ssi = shapley_shubik(v_vote, n)
+        indices = shapley_shubik(quota, poids)
 
-    return _json({
-        "indices": [
-            round(float(s), 6) for s in ssi
-        ]
-    })
+        return _json({
+            "indices": [
+                round(float(indice), 6)
+                for indice in indices
+            ]
+        })
+
+    except (ValueError, TypeError) as e:
+        return _json({"erreur": str(e)})
 
 
 @tool
@@ -124,46 +135,68 @@ def valeur_shapley(
     seed: int = 0
 ) -> str:
     """Calcule la valeur de Shapley exacte ou par Monte-Carlo."""
-    n = len(joueurs)
+    try:
+        n = len(joueurs)
 
-    if n == 0:
-        return _json({"erreur": "Il faut au moins un joueur"})
+        if n == 0:
+            return _json({"erreur": "Il faut au moins un joueur."})
 
-    noms, fv = _construire_v(joueurs, v)
+        methode = str(methode).strip().lower()
 
-    if methode == "exact":
-        if n > N_MAX_EXACT:
+        if methode in ("exacte", "exact"):
+            methode = "exact"
+        elif methode in ("monte-carlo", "montecarlo", "mc"):
+            methode = "mc"
+
+        n_perm = int(n_perm)
+        seed = int(seed)
+
+        noms, fonction_v = _construire_v(joueurs, v)
+
+        if methode == "exact":
+            if n > N_MAX_EXACT:
+                return _json({
+                    "erreur": f"n = {n} dépasse le plafond {N_MAX_EXACT}."
+                })
+
+            phi = shapley_exact(n, fonction_v)
+
             return _json({
-                "erreur": f"n = {n} dépasse le plafond {N_MAX_EXACT}"
+                "shapley": {
+                    noms[i]: round(float(phi[i]), 6)
+                    for i in range(n)
+                }
             })
 
-        phi = shapley_exact(fv, n)
+        if methode == "mc":
+            if n_perm < 2:
+                return _json({
+                    "erreur": "n_perm doit être supérieur ou égal à 2."
+                })
+
+            phi, err = shapley_mc(n, fonction_v, n_perm, seed)
+
+            return _json({
+                "shapley": {
+                    noms[i]: round(float(phi[i]), 6)
+                    for i in range(n)
+                },
+                "erreur_standard": {
+                    noms[i]: round(float(err[i]), 6)
+                    for i in range(n)
+                }
+            })
 
         return _json({
-            "shapley": {
-                noms[i]: round(float(phi[i]), 6)
-                for i in range(n)
-            }
+            "erreur": "Méthode inconnue : choisir exact ou mc."
         })
 
-    elif methode == "mc":
-        if n_perm < 2:
-            return _json({"erreur": "n_perm doit être supérieur ou égal à 2"})
-
-        phi, err = shapley_mc(fv, n, n_perm, seed)
-
-        return _json({
-            "shapley": {
-                noms[i]: round(float(phi[i]), 6)
-                for i in range(n)
-            },
-            "erreur_standard": {
-                noms[i]: round(float(err[i]), 6)
-                for i in range(n)
-            }
-        })
-
-    return _json({"erreur": "Méthode inconnue : choisir exact ou mc"})
+    except (ValueError, TypeError, KeyError) as e:
+        return _json({"erreur": str(e)})
 
 
-OUTILS = [coeur, shapley_vote, valeur_shapley]
+OUTILS = [
+    coeur,
+    shapley_vote,
+    valeur_shapley
+]
