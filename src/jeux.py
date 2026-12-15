@@ -43,6 +43,9 @@ def shapley_mc(n, v, n_perm, seed):
     Retourne (phi, erreur_standard), deux tableaux numpy de taille n.
     La graine seed rend le résultat reproductible.
     """
+    if n_perm < 2:
+        raise ValueError("K doit être supérieur ou égal à 2.")
+    
     rng = np.random.default_rng(seed)
     somme = np.zeros(n)
     somme_carres = np.zeros(n)
@@ -127,13 +130,24 @@ def coeur_lp(n, v, cout=False):
 def shapley_shubik(quota, poids):
     """Calcule les indices de pouvoir de Shapley-Shubik."""
 
+    if any(p < 0 for p in poids):
+        raise ValueError("Le jeu de vote doit être monotone.")
+
+    if quota <= 0:
+        raise ValueError("Quota invalide.")
+
     # Nombre de joueurs
     n = len(poids)
+
+    # Si le quota est inatteignable,
+    # aucun joueur ne possède de pouvoir.
+    if quota > sum(poids):
+        return np.zeros(n)
 
     # Construction du jeu de vote pondéré
     v = jeu_vote(quota, poids)
 
-    # Calcul des indices par la valeur de Shapley
+    # Calcul des indices de Shapley-Shubik
     return shapley_exact(n, v)
 
 
