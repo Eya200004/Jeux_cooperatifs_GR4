@@ -43,6 +43,9 @@ def shapley_mc(n, v, n_perm, seed):
     Retourne (phi, erreur_standard), deux tableaux numpy de taille n.
     La graine seed rend le résultat reproductible.
     """
+    if n_perm < 2:
+        raise ValueError("K doit être supérieur ou égal à 2.")
+    
     rng = np.random.default_rng(seed)
     somme = np.zeros(n)
     somme_carres = np.zeros(n)
@@ -66,50 +69,85 @@ def shapley_mc(n, v, n_perm, seed):
 def coeur_lp(n, v, cout=False):
     """Cherche un point du cœur avec linprog.
 
-    Jeu de gains : sum(x) = v(N) et sum_{i in S} x_i >= v(S) pour tout S.
-    Jeu de coûts (cout=True) : sum(x) = v(N) et sum_{i in S} x_i <= v(S).
-    Retourne un tableau numpy, ou None si le cœur est vide (système
-    infaisable). Lève RuntimeError si le solveur échoue pour une autre
-    raison (statut différent de 0 et 2).
+    Jeu de gains : somme(x_i) >= v(S).
+    Jeu de coûts : somme(x_i) <= v(S).
+    Retourne une allocation ou None si le cœur est vide.
     """
+
+    # Masque de la grande coalition
     grande = (1 << n) - 1
+
+    # Stockage des contraintes
     lignes, seconds = [], []
+
+    # Parcours des coalitions non vides et propres
     for mask in range(1, grande):
-        ligne = np.array([(mask >> i) & 1 for i in range(n)], dtype=float)
+
+        # Identification des joueurs de la coalition
+        ligne = np.array(
+            [(mask >> i) & 1 for i in range(n)],
+            dtype=float
+        )
+
         if cout:
+            # Contrainte pour un jeu de coûts
             lignes.append(ligne)
             seconds.append(float(v(mask)))
         else:
+            # Inversion du signe pour obtenir
+            # une contrainte compatible avec linprog
             lignes.append(-ligne)
             seconds.append(-float(v(mask)))
+
+    # Résolution du problème de programmation linéaire
     res = linprog(
         c=np.zeros(n),
         A_ub=np.array(lignes) if lignes else None,
         b_ub=np.array(seconds) if seconds else None,
+
+        # Contrainte d'efficacité : somme(x) = v(N)
         A_eq=np.ones((1, n)),
         b_eq=[float(v(grande))],
+
+        # Variables libres
         bounds=[(None, None)] * n,
         method="highs",
     )
+
+    # Une allocation réalisable existe
     if res.status == 0:
         return res.x
+
+    # Le cœur est vide
     if res.status == 2:
         return None
-    raise RuntimeError(f"Échec du solveur linprog (statut {res.status}) : {res.message}")
 
-
+    # Autre erreur du solveur
+    raise RuntimeError(
+        f"Échec du solveur linprog "
+        f"(statut {res.status}) : {res.message}"
+    )
 def shapley_shubik(quota, poids):
-    """Indices de Shapley-Shubik d'un vote pondéré [quota ; w1, ..., wn].
+    """Calcule les indices de pouvoir de Shapley-Shubik."""
 
-    v(S) = 1 si la somme des poids de S >= quota, sinon 0.
-    Retourne un tableau numpy de taille n (somme = 1).
-    """
+    if any(p < 0 for p in poids):
+        raise ValueError("Le jeu de vote doit être monotone.")
+
+    if quota <= 0:
+        raise ValueError("Quota invalide.")
+
+    # Nombre de joueurs
     n = len(poids)
 
-    def v(mask):
-        total = sum(poids[i] for i in range(n) if (mask >> i) & 1)
-        return 1.0 if total >= quota else 0.0
+    # Si le quota est inatteignable,
+    # aucun joueur ne possède de pouvoir.
+    if quota > sum(poids):
+        return np.zeros(n)
 
+    # Construction du jeu de vote pondéré
+    v = jeu_vote(quota, poids)
+
+    # Calcul des indices de Shapley-Shubik
     return shapley_exact(n, v)
 
 
@@ -136,4 +174,63 @@ def jeu_depuis_dict(valeurs):
     def v(mask):
         coalition = frozenset(i for i in range(mask.bit_length()) if (mask >> i) & 1)
         return float(valeurs.get(coalition, 0.0))
+    return v
+# ==================================================
+# PHASE 2 : JEUX DE DONNEES
+# ==================================================
+
+def jeu_aeroport(couts):
+    """Construit un jeu de coûts aéroportuaires.
+
+    La valeur d'une coalition est le coût maximal
+    des types d'avions qui la composent.
+    """
+    n = len(couts)
+
+    def v(mask):
+        if mask == 0:
+            return 0.0
+
+        return float(max(
+            couts[i] for i in range(n)
+            if (mask >> i) & 1
+        ))
+
+    return v
+
+
+def jeu_vote(quota, poids):
+    """Construit la fonction caractéristique
+    d'un jeu de vote pondéré.
+    """
+    n = len(poids)
+
+    def v(mask):
+        total = sum(
+            poids[i] for i in range(n)
+            if (mask >> i) & 1
+        )
+
+        return 1.0 if total >= quota else 0.0
+
+    return v
+
+
+def jeu_aleatoire_superadditif(n, seed):
+    """Génère un jeu superadditif reproductible.
+
+    La valeur d'une coalition est le carré de
+    la somme des poids positifs de ses joueurs.
+    """
+    rng = np.random.default_rng(seed)
+    poids = rng.uniform(1.0, 10.0, size=n)
+
+    def v(mask):
+        total = sum(
+            poids[i] for i in range(n)
+            if (mask >> i) & 1
+        )
+
+        return float(total ** 2)
+
     return v
