@@ -14,6 +14,13 @@ def _json(data):
     """Convertit les résultats en JSON."""
     return json.dumps(data, ensure_ascii=False)
 
+def _entier(x, defaut):
+    """Convertit en entier ; si le modèle envoie None, 'None' ou du texte, rend la valeur par défaut."""
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return defaut
+
 
 def _construire_v(joueurs, v):
     """Convertit les coalitions en masques binaires."""
@@ -144,8 +151,8 @@ def valeur_shapley(
     joueurs: list[str],
     v: dict[str, float],
     methode: str = "exact",
-    n_perm: int = 2000,
-    seed: int = 0
+    n_perm: int | str | None = 2000,
+    seed: int | str | None = 0
 ) -> str:
     """Calcule la valeur de Shapley d'un jeu cooperatif.
     joueurs : liste des joueurs, par exemple ["1", "2", "3"].
@@ -166,8 +173,8 @@ def valeur_shapley(
         elif methode in ("monte-carlo", "montecarlo", "mc"):
             methode = "mc"
 
-        n_perm = min(int(n_perm), N_PERM_MAX)
-        seed = int(seed)
+        n_perm = min(_entier(n_perm, 2000), N_PERM_MAX)
+        seed = _entier(seed, 0)
 
         noms, fonction_v = _construire_v(joueurs, v)
 

@@ -139,3 +139,11 @@ def test_faux_modele_monte_carlo_avec_entiers_en_texte():
     _, appels = boucle_agent(faux, OUTILS, "Shapley par Monte-Carlo ?")
     sortie = json.loads(appels[0][2])
     assert abs(sortie["shapley"]["1"] - 50) < 2
+
+def test_valeur_shapley_none_envoye_en_texte():
+    """Cas réel observé avec Ollama : n_perm et seed arrivent sous la forme 'None'."""
+    r = json.loads(valeur_shapley.invoke({
+        "joueurs": ["A", "B", "C"],
+        "v": {"A": 10, "B": 20, "C": 30, "A,B": 30, "A,C": 40, "B,C": 50, "A,B,C": 60},
+        "methode": "exact", "n_perm": "None", "seed": "None"}))
+    assert r["shapley"] == {"A": 10.0, "B": 20.0, "C": 30.0}
