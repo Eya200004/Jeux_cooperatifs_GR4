@@ -1,4 +1,3 @@
-
 import json
 
 from langchain_core.tools import tool
@@ -7,6 +6,8 @@ from .jeux import shapley_exact, shapley_mc, coeur_lp, shapley_shubik
 
 N_MAX_EXACT = 20
 N_MAX_COEUR = 15
+N_MAX_VOTE = 20
+N_PERM_MAX = 100_000
 
 
 def _json(data):
@@ -63,7 +64,11 @@ def _construire_v(joueurs, v):
 
 @tool
 def coeur(joueurs: list[str], v: dict[str, float]) -> str:
-    """Vérifie si le cœur du jeu est non vide et retourne une allocation."""
+    """Verifie si le coeur d'un jeu cooperatif est non vide et donne une allocation.
+    joueurs : liste des joueurs, par exemple ["1", "2", "3"].
+    v : valeurs des coalitions, cles en texte, par exemple
+    {"1,2": 60, "1,3": 60, "2,3": 0, "1,2,3": 90}. Une coalition absente vaut 0.
+    Renvoie coeur_vide (true/false) et une allocation du coeur si elle existe."""
     try:
         n = len(joueurs)
 
@@ -99,10 +104,18 @@ def coeur(joueurs: list[str], v: dict[str, float]) -> str:
 
 @tool
 def shapley_vote(quota: float, poids: list[float]) -> str:
-    """Calcule les indices de pouvoir de Shapley-Shubik."""
+    """Calcule les indices de pouvoir de Shapley-Shubik d'un vote pondere.
+    quota : nombre de voix necessaires pour gagner.
+    poids : liste des voix de chaque joueur, par exemple [40, 30, 20, 10].
+    Renvoie la part des ordres ou chaque joueur est pivot (somme = 1)."""
     try:
         if not poids:
             return _json({"erreur": "La liste des poids est vide."})
+
+        if len(poids) > N_MAX_VOTE:
+            return _json({
+                "erreur": f"n = {len(poids)} dépasse le plafond ({N_MAX_VOTE})."
+            })
 
         quota = float(quota)
         poids = [float(p) for p in poids]
@@ -134,7 +147,12 @@ def valeur_shapley(
     n_perm: int = 2000,
     seed: int = 0
 ) -> str:
-    """Calcule la valeur de Shapley exacte ou par Monte-Carlo."""
+    """Calcule la valeur de Shapley d'un jeu cooperatif.
+    joueurs : liste des joueurs, par exemple ["1", "2", "3"].
+    v : valeurs des coalitions, cles en texte, par exemple {"1,2": 60}.
+    methode : "exact" (par defaut) ou "mc" (estimation Monte-Carlo).
+    n_perm : entier, nombre de permutations pour "mc" (defaut 2000, maximum 100000).
+    seed : entier, graine aleatoire pour "mc" (defaut 0)."""
     try:
         n = len(joueurs)
 
@@ -148,7 +166,7 @@ def valeur_shapley(
         elif methode in ("monte-carlo", "montecarlo", "mc"):
             methode = "mc"
 
-        n_perm = int(n_perm)
+        n_perm = min(int(n_perm), N_PERM_MAX)
         seed = int(seed)
 
         noms, fonction_v = _construire_v(joueurs, v)
