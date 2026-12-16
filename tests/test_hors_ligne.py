@@ -139,3 +139,289 @@ def test_faux_modele_monte_carlo_avec_entiers_en_texte():
     _, appels = boucle_agent(faux, OUTILS, "Shapley par Monte-Carlo ?")
     sortie = json.loads(appels[0][2])
     assert abs(sortie["shapley"]["1"] - 50) < 2
+
+
+# ============================================================
+# TESTS COMPLEMENTAIRES - KHAOULA - S5
+# ============================================================
+
+def test_faux_modele_coeur_non_vide_s5():
+    args = {
+        "joueurs": ["1", "2", "3"],
+        "v": COURS,
+    }
+
+    faux = FauxModele(
+        "coeur",
+        args,
+        "Coeur non vide (scripte).",
+    )
+
+    texte, appels = boucle_agent(
+        faux, OUTILS, "Calcule le coeur."
+    )
+
+    assert len(appels) == 1
+    assert appels[0][0] == "coeur"
+    assert appels[0][1] == args
+
+    resultat = json.loads(appels[0][2])
+
+    assert resultat["coeur_vide"] is False
+
+    allocation = resultat["allocation"]
+
+    assert sum(allocation.values()) == pytest.approx(90)
+    assert allocation["1"] + allocation["2"] >= 60 - 1e-6
+    assert allocation["1"] + allocation["3"] >= 60 - 1e-6
+
+    assert texte == "Coeur non vide (scripte)."
+
+
+def test_faux_modele_methode_inconnue_s5():
+    args = {
+        "joueurs": ["1", "2", "3"],
+        "v": COURS,
+        "methode": "invalide",
+    }
+
+    faux = FauxModele(
+        "valeur_shapley",
+        args,
+        "Erreur de methode (scripte).",
+    )
+
+    _, appels = boucle_agent(
+        faux, OUTILS, "Calcule Shapley."
+    )
+
+    resultat = json.loads(appels[0][2])
+
+    assert "erreur" in resultat
+    assert "shapley" not in resultat
+
+
+def test_faux_modele_quota_invalide_s5():
+    args = {
+        "quota": -1,
+        "poids": [40, 30, 20, 10],
+    }
+
+    faux = FauxModele(
+        "shapley_vote",
+        args,
+        "Quota invalide (scripte).",
+    )
+
+    _, appels = boucle_agent(
+        faux, OUTILS, "Calcule les indices."
+    )
+
+    resultat = json.loads(appels[0][2])
+
+    assert "erreur" in resultat
+    assert "indices" not in resultat
+
+
+def test_faux_modele_poids_negatifs_s5():
+    args = {
+        "quota": 51,
+        "poids": [40, -30, 20, 10],
+    }
+
+    faux = FauxModele(
+        "shapley_vote",
+        args,
+        "Poids invalides (scripte).",
+    )
+
+    _, appels = boucle_agent(
+        faux, OUTILS, "Calcule les indices."
+    )
+
+    resultat = json.loads(appels[0][2])
+
+    assert "erreur" in resultat
+    assert "indices" not in resultat
+
+
+def test_faux_modele_joueurs_doubles_s5():
+    args = {
+        "joueurs": ["1", "1", "3"],
+        "v": COURS,
+    }
+
+    faux = FauxModele(
+        "coeur",
+        args,
+        "Joueurs en double (scripte).",
+    )
+
+    _, appels = boucle_agent(
+        faux, OUTILS, "Calcule le coeur."
+    )
+
+    resultat = json.loads(appels[0][2])
+
+    assert "erreur" in resultat
+    assert "double" in resultat["erreur"]
+
+
+def test_faux_modele_permutations_insuffisantes_s5():
+    args = {
+        "joueurs": ["1", "2", "3"],
+        "v": COURS,
+        "methode": "mc",
+        "n_perm": 1,
+        "seed": 42,
+    }
+
+    faux = FauxModele(
+        "valeur_shapley",
+        args,
+        "Permutations insuffisantes (scripte).",
+    )
+
+    _, appels = boucle_agent(
+        faux, OUTILS, "Calcule Shapley par Monte-Carlo."
+    )
+
+    resultat = json.loads(appels[0][2])
+
+    assert "erreur" in resultat
+    assert "n_perm" in resultat["erreur"]
+
+
+# Faux modele capable de demander plusieurs outils
+
+class FauxModeleMultipleS5:
+
+    def __init__(self):
+        self.etape = 0
+
+    def invoke(self, messages):
+        self.etape += 1
+
+        if self.etape == 1:
+            return AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "valeur_shapley",
+                        "args": {
+                            "joueurs": ["1", "2", "3"],
+                            "v": COURS,
+                        },
+                        "id": "appel_shapley",
+                    },
+                    {
+                        "name": "coeur",
+                        "args": {
+                            "joueurs": ["1", "2", "3"],
+                            "v": COURS,
+                        },
+                        "id": "appel_coeur",
+                    },
+                ],
+            )
+
+        return AIMessage(
+            content="Deux outils executes (scripte)."
+        )
+
+
+def test_faux_modele_appels_multiples_s5():
+    faux = FauxModeleMultipleS5()
+
+    texte, appels = boucle_agent(
+        faux,
+        OUTILS,
+        "Calcule Shapley et le coeur.",
+    )
+
+    assert len(appels) == 2
+
+    assert appels[0][0] == "valeur_shapley"
+    assert appels[1][0] == "coeur"
+
+    resultat_shapley = json.loads(appels[0][2])
+    resultat_coeur = json.loads(appels[1][2])
+
+    assert resultat_shapley["shapley"] == {
+        "1": 50.0,
+        "2": 20.0,
+        "3": 20.0,
+    }
+
+    assert resultat_coeur["coeur_vide"] is False
+
+    assert faux.etape == 2
+    assert texte == "Deux outils executes (scripte)."
+
+
+# Faux modele qui controle les messages recus
+
+class FauxModeleControleMessagesS5(FauxModele):
+
+    def __init__(self, nom_outil, arguments, texte_final):
+        super().__init__(
+            nom_outil,
+            arguments,
+            texte_final,
+        )
+        self.messages_recus = []
+
+    def invoke(self, messages):
+        self.messages_recus.append(list(messages))
+        return super().invoke(messages)
+
+
+def test_transmission_resultats_au_modele_s5():
+    args = {
+        "quota": 51,
+        "poids": [40, 30, 20, 10],
+    }
+
+    faux = FauxModeleControleMessagesS5(
+        "shapley_vote",
+        args,
+        "Resultat recu (scripte).",
+    )
+
+    texte, appels = boucle_agent(
+        faux,
+        OUTILS,
+        "Calcule les indices de pouvoir.",
+    )
+
+    assert len(faux.messages_recus) == 2
+
+    premiers_messages = faux.messages_recus[0]
+
+    assert isinstance(
+        premiers_messages[0], HumanMessage
+    )
+
+    derniers_messages = faux.messages_recus[1]
+
+    assert isinstance(
+        derniers_messages[-2], AIMessage
+    )
+
+    assert isinstance(
+        derniers_messages[-1], ToolMessage
+    )
+
+    message_outil = derniers_messages[-1]
+
+    assert message_outil.tool_call_id == "appel_1"
+
+    resultat = json.loads(message_outil.content)
+
+    assert resultat["indices"] == pytest.approx(
+        [5 / 12, 1 / 4, 1 / 4, 1 / 12],
+        abs=1e-5,
+    )
+
+    assert message_outil.content == appels[0][2]
+    assert texte == "Resultat recu (scripte)."
