@@ -1,0 +1,7 @@
+pente log-log = -0.502
+n=5 exact=0.000s mc=0.022s
+n=8 exact=0.002s mc=0.035s
+n=11 exact=0.005s mc=0.039s
+n=14 exact=0.048s mc=0.056s
+n=17 exact=0.539s mc=0.093s
+n=20 exact=5.100s mc=0.101s
