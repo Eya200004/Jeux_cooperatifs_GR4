@@ -1,4 +1,4 @@
-"""Tests de l'étude de cas S6 (partage d'un coût, jeu de l'aéroport)."""
+"""Tests de l'étude de cas S6"""
 import os
 import sys
 
